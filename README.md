@@ -20,16 +20,16 @@
 
 ## 🔄 Schedule
 
-**Strategy:** Hourly cron (reliable) + 55-minute in-job ping loop
+**Strategy:** Every 5 minutes plus retry attempts
 
 ```
-GitHub Actions hourly cron (top of every hour)
+GitHub Actions cron (every 5 minutes)
     ↓
-Single job runs for 55 minutes
+Single job retries the health endpoint
     ↓
-Pings /api/health every 5 minutes (11 pings)
+Pings `/api/health`, `/api/keep-alive`, `/api/public-home`, and `/health`
     ↓
-Next hour's run takes over seamlessly
+Render instance stays active when the external service is available
 ```
 
 > ⚠️ Note: High-frequency crons (every 5-7 min) are **unreliable** on GitHub Actions —

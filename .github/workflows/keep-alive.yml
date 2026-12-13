@@ -2,8 +2,8 @@ name: Keep Render Server Alive
 
 on:
   schedule:
-    # Every 5 minutes — Render free tier sleeps after 15 min of inactivity
-    - cron: '0,5,10,15,20,25,30,35,40,45,50,55 * * * *'
+    # Every 5 minutes. Render free tier normally sleeps after 15 minutes idle.
+    - cron: '*/5 * * * *'
   workflow_dispatch:
   push:
     branches: [main]
@@ -21,43 +21,43 @@ jobs:
   ping:
     name: Ping Server
     runs-on: ubuntu-latest
-    timeout-minutes: 4
+    timeout-minutes: 6
 
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
       - name: Wake up Render server
-        continue-on-error: true
+        continue-on-error: false
+        env:
+          SERVER: https://digital-potential.onrender.com
         run: |
-          SERVER="https://digital-potential.onrender.com"
-
           echo "⏰ $(date -u '+%Y-%m-%d %H:%M:%S UTC')"
 
-          # Primary health check — retry up to 5 times with 15s gaps
-          for i in 1 2 3 4 5; do
-            STATUS=$(curl -s -o /dev/null -w "%{http_code}" --max-time 25 "$SERVER/api/health" || echo "000")
-            echo "  attempt $i → $STATUS"
+          SUCCESS=0
+          for i in 1 2 3 4 5 6; do
+            STATUS=$(curl -sS -L --connect-timeout 10 --max-time 30 \
+              -o /dev/null -w "%{http_code}" "$SERVER/api/health" 2>/dev/null || echo "000")
+            echo "  health attempt $i → $STATUS"
             if [ "$STATUS" = "200" ]; then
-              echo "✅ Server alive!"
+              SUCCESS=1
               break
             fi
-            [ $i -lt 5 ] && sleep 15
+            [ "$i" -lt 6 ] && sleep 10
           done
 
-          # Hit extra endpoints to reset Render's idle timer
-          for ep in /api/keep-alive /api/public-home; do
-            S=$(curl -s -o /dev/null -w "%{http_code}" --max-time 15 "$SERVER$ep" || echo "000")
+          if [ "$SUCCESS" -ne 1 ]; then
+            echo "❌ Server did not return 200 from /api/health"
+            echo "Check Render dashboard: service may be suspended, deleted, or the URL may be wrong."
+            exit 1
+          fi
+
+          echo "✅ Server alive!"
+
+          for ep in /api/keep-alive /api/public-home /health; do
+            S=$(curl -sS -L --connect-timeout 10 --max-time 20 \
+              -o /dev/null -w "%{http_code}" "$SERVER$ep" 2>/dev/null || echo "000")
             echo "  $ep → $S"
           done
 
           echo "✅ Done at $(date -u '+%H:%M:%S UTC')"
-
-      - name: Keep scheduler active (bump timestamp every run)
-        if: github.event_name == 'schedule'
-        run: |
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          git config user.name "github-actions[bot]"
-          date -u > .last-ping
-          git add .last-ping
-          git diff --cached --quiet || (git commit -m "chore: ping $(date -u '+%Y-%m-%d %H:%M') [skip ci]" && git push)
